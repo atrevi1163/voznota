@@ -1,4 +1,4 @@
-/* VozNota · versión de prueba 0.1 (uso personal)
+/* VozNota · versión de prueba 0.1.1 (uso personal)
    Graba con el micrófono, transcribe con el reconocimiento de voz de Chrome
    y analiza el texto con Claude usando la clave del usuario. */
 'use strict';
@@ -106,7 +106,10 @@ Reglas: escribe en español. No inventes datos que no estén en la transcripció
 
 async function analyze(rec) {
   const text = transcriptText(rec);
-  if (text.trim().length < 20) throw new Error('La transcripción está vacía o es muy corta para analizarla.');
+  const words = text.replace(/\[[0-9:]+\]/g, ' ').trim().split(/\s+/).filter(Boolean).length;
+  if (words < 4) throw new Error(words === 0
+    ? 'No se captó texto. En Ajustes desactiva “Guardar también el audio” y vuelve a intentar.'
+    : 'Solo se captaron ' + words + ' palabra(s). Revisa la pestaña Texto; si falta casi todo, en Ajustes desactiva “Guardar también el audio”.');
   const user = `Plantilla: ${TPL_NAMES[rec.tpl] || 'Junta'}. ${TPL_HINT[rec.tpl] || ''}\nDuración: ${fmtTime(rec.duration || 0)}.\nMarcadores puestos por el usuario: ${(rec.marks || []).map((m) => fmtTime(m)).join(', ') || 'ninguno'}.\n\nTRANSCRIPCIÓN:\n${text}`;
   const out = await callClaude(ANALYSIS_SYSTEM, user, 4000);
   rec.analysis = parseJSON(out);
