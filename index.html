@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#3446C8">
+<title>VozNota</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div id="app">
+
+  <!-- INICIO -->
+  <section id="v-home" class="view active">
+    <header class="top">
+      <div class="brand">
+        <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#3446C8"/><path d="M9 13v6M13 10v12M17 8v16M21 11v10M25 14v4" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/></svg>
+        <span>VozNota</span><em class="tag">prueba</em>
+      </div>
+      <button class="icon-btn" id="btn-settings" aria-label="Ajustes">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg>
+      </button>
+    </header>
+    <h1 class="h1">Mis grabaciones</h1>
+    <label class="search">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#5B616E" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <input id="q" type="search" placeholder="Buscar en todo lo que se dijo…" aria-label="Buscar">
+    </label>
+    <div id="key-warning" class="notice hidden">Falta tu clave de Anthropic. <button class="link" id="go-settings">Ir a Ajustes</button></div>
+    <div id="list" class="list"></div>
+    <div id="empty" class="empty hidden">
+      <p><strong>Aún no hay grabaciones.</strong></p>
+      <p>Toca el botón rojo para grabar una junta, una clase o una idea. También puedes importar un texto ya transcrito.</p>
+    </div>
+    <footer class="bottom">
+      <button class="side-btn" id="btn-import">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3M7 8l5-5 5 5M5 15v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4"/></svg>
+        Importar texto
+      </button>
+      <button class="rec-btn" id="btn-record" aria-label="Empezar a grabar">
+        <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+      </button>
+      <label class="side-btn">
+        <select id="tpl" aria-label="Plantilla">
+          <option value="junta">Junta</option>
+          <option value="clase">Clase</option>
+          <option value="entrevista">Entrevista</option>
+          <option value="llamada">Llamada</option>
+          <option value="ideas">Ideas</option>
+        </select>
+        Plantilla
+      </label>
+    </footer>
+  </section>
+
+  <!-- GRABANDO -->
+  <section id="v-rec" class="view dark">
+    <header class="top">
+      <button class="icon-btn dark" id="rec-cancel" aria-label="Cancelar grabación">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
+      <div class="status"><span id="rec-dot" class="dot"></span><span id="rec-status">Grabando</span></div>
+      <span class="pill" id="rec-tpl">Junta</span>
+    </header>
+    <div class="timer" id="rec-time">00:00</div>
+    <div class="sub" id="rec-sub">Escuchando en español…</div>
+    <div class="live" id="live" aria-live="polite"></div>
+    <div class="marks" id="marks"></div>
+    <div class="rec-controls">
+      <button class="ctl" id="rec-mark">Marcar</button>
+      <button class="stop" id="rec-stop" aria-label="Detener y analizar"><span></span></button>
+      <button class="ctl" id="rec-pause">Pausa</button>
+    </div>
+  </section>
+
+  <!-- DETALLE -->
+  <section id="v-det" class="view">
+    <header class="det-head">
+      <button class="icon-btn" id="det-back" aria-label="Volver">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+      </button>
+      <div class="det-title">
+        <h1 id="det-title">Grabación</h1>
+        <span id="det-meta"></span>
+      </div>
+      <button class="icon-btn" id="det-menu" aria-label="Más opciones">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="19" r="1.8"/></svg>
+      </button>
+    </header>
+    <audio id="det-audio" controls class="hidden"></audio>
+    <nav class="tabs">
+      <button data-tab="resumen" class="on">Resumen</button>
+      <button data-tab="texto">Texto</button>
+      <button data-tab="mapa">Mapa</button>
+      <button data-tab="traducir">Traducir</button>
+      <button data-tab="chat">Preguntar</button>
+    </nav>
+    <div class="det-body" id="det-body"></div>
+    <footer class="det-foot">
+      <button class="btn-sec" id="btn-share">Compartir</button>
+      <button class="btn-pri" id="btn-export">Descargar</button>
+    </footer>
+  </section>
+
+  <!-- AJUSTES -->
+  <section id="v-set" class="view">
+    <header class="det-head">
+      <button class="icon-btn" id="set-back" aria-label="Volver">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+      </button>
+      <div class="det-title"><h1>Ajustes</h1></div>
+    </header>
+    <div class="form">
+      <label>Clave de API de Anthropic
+        <input id="set-key" type="password" autocomplete="off" placeholder="sk-ant-…">
+        <small>Se guarda solo en este teléfono. Obtenla en console.anthropic.com → Settings → API Keys.</small>
+      </label>
+      <label>Modelo de IA
+        <select id="set-model">
+          <option value="claude-haiku-5-5">Claude Haiku 5.5 (rápido y económico)</option>
+          <option value="claude-sonnet-5-5">Claude Sonnet 5.5 (análisis más profundo)</option>
+        </select>
+      </label>
+      <label>Idioma que se habla al grabar
+        <select id="set-lang">
+          <option value="es-MX">Español (México)</option>
+          <option value="es-ES">Español (España)</option>
+          <option value="en-US">Inglés</option>
+          <option value="pt-BR">Portugués</option>
+          <option value="fr-FR">Francés</option>
+          <option value="de-DE">Alemán</option>
+          <option value="it-IT">Italiano</option>
+        </select>
+      </label>
+      <label class="row"><input type="checkbox" id="set-audio" checked> Guardar también el audio</label>
+      <small>Algunos teléfonos no permiten guardar el audio y transcribir al mismo tiempo. Si el texto sale vacío, desactiva esta opción.</small>
+      <label class="row"><input type="checkbox" id="set-consent" checked> Recordarme pedir consentimiento antes de grabar</label>
+      <div class="actions">
+        <button class="btn-sec" id="set-test">Probar conexión</button>
+        <button class="btn-pri" id="set-save">Guardar</button>
+      </div>
+      <p id="set-msg" class="msg"></p>
+      <hr>
+      <p class="fine">VozNota · versión de prueba 0.1 · uso personal. Las grabaciones se guardan solo en este teléfono. La voz se convierte en texto con el reconocimiento de voz de Chrome y el análisis lo hace Claude con tu clave.</p>
+      <button class="btn-danger" id="set-wipe">Borrar todas las grabaciones</button>
+    </div>
+  </section>
+
+  <!-- IMPORTAR -->
+  <dialog id="dlg-import">
+    <form method="dialog" class="dlg">
+      <h2>Importar texto</h2>
+      <p class="fine">Pega una transcripción (de Grabadora de Google, WhatsApp, Zoom, etc.) para analizarla.</p>
+      <input id="imp-title" placeholder="Título (opcional)">
+      <textarea id="imp-text" rows="9" placeholder="Pega aquí el texto…"></textarea>
+      <div class="actions">
+        <button value="cancel" class="btn-sec">Cancelar</button>
+        <button value="ok" class="btn-pri" id="imp-ok">Analizar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- CONSENTIMIENTO -->
+  <dialog id="dlg-consent">
+    <form method="dialog" class="dlg">
+      <h2>Antes de grabar</h2>
+      <p>Avisa a las personas presentes que vas a grabar la conversación y que se analizará con IA.</p>
+      <div class="actions">
+        <button value="cancel" class="btn-sec">Cancelar</button>
+        <button value="ok" class="btn-pri">Ya avisé, grabar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- MENU -->
+  <dialog id="dlg-menu">
+    <form method="dialog" class="dlg">
+      <h2>Opciones</h2>
+      <button value="rename" class="btn-sec wide">Cambiar título</button>
+      <button value="reanalyze" class="btn-sec wide">Volver a analizar</button>
+      <button value="audio" class="btn-sec wide">Descargar audio</button>
+      <button value="delete" class="btn-danger wide">Borrar grabación</button>
+      <button value="cancel" class="btn-sec wide">Cerrar</button>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast hidden"></div>
+  <div id="busy" class="busy hidden"><div class="spinner"></div><p id="busy-msg">Analizando con IA…</p></div>
+</div>
+<script src="app.js"></script>
+</body>
+</html>
