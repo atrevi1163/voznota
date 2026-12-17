@@ -1,4 +1,4 @@
-/* VozNota · versión de prueba 0.1.2 (uso personal)
+/* VozNota · versión de prueba 0.2 (uso personal)
    Graba con el micrófono, transcribe con el reconocimiento de voz de Chrome
    y analiza el texto con Claude usando la clave del usuario. */
 'use strict';
@@ -11,7 +11,7 @@ const fmtDate = (ms) => new Date(ms).toLocaleDateString('es-MX', { day: 'numeric
 const TPL_NAMES = { junta: 'Junta', clase: 'Clase', entrevista: 'Entrevista', llamada: 'Llamada', ideas: 'Ideas' };
 
 /* ---------- Ajustes ---------- */
-const DEFAULTS = { key: '', model: 'claude-haiku-5-5', lang: 'es-MX', audio: true, consent: true };
+const DEFAULTS = { key: '', model: 'claude-haiku-5-5', lang: 'es-MX', audio: true, consent: true, mode: 'live', aai: '' };
 function getSettings() { try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem('vn_settings') || '{}') }; } catch { return { ...DEFAULTS }; } }
 function saveSettings(s) { localStorage.setItem('vn_settings', JSON.stringify(s)); }
 
@@ -141,7 +141,7 @@ Entrega el resultado con la herramienta guardar_analisis, con esta estructura:
  "preguntas_abiertas": ["..."],
  "participantes": [{"nombre": "nombre o 'Persona 1'", "nota": "qué papel tuvo, deducido del contexto"}],
  "mapa": {"tema": "tema central", "ramas": [{"nombre": "subtema", "ideas": ["idea corta"]}]}}
-Reglas: escribe en español. Sé conciso: máximo 12 ideas clave, 15 pendientes y 10 preguntas, aunque el texto sea largo. No inventes datos que no estén en la transcripción; si algo no se menciona, deja la lista vacía. Los participantes se deducen solo del contexto (nombres mencionados, saludos), indica cuando sea una suposición. El mapa debe tener de 3 a 6 ramas con 1 a 4 ideas cada una. Corrige mentalmente los errores obvios del reconocimiento de voz.`;
+Reglas: escribe en español. Sé conciso: máximo 12 ideas clave, 15 pendientes y 10 preguntas, aunque el texto sea largo. No inventes datos que no estén en la transcripción; si algo no se menciona, deja la lista vacía. Si la transcripción marca hablantes (Persona A, Persona B…), úsalos en participantes y, si el contexto lo permite, deduce su nombre real (indica que es una suposición). Si no marca hablantes, dedúcelos solo del contexto. El mapa debe tener de 3 a 6 ramas con 1 a 4 ideas cada una. Corrige mentalmente los errores obvios del reconocimiento de voz.`;
 
 async function analyze(rec) {
   const text = transcriptText(rec);
@@ -158,7 +158,7 @@ async function analyze(rec) {
 }
 function transcriptText(rec) {
   if (rec.importedText) return rec.importedText;
-  return (rec.segments || []).map((s) => `[${fmtTime(s.t)}] ${s.text}`).join('\n');
+  return (rec.segments || []).map((s) => `[${fmtTime(s.t)}] ${s.speaker ? 'Persona ' + s.speaker + ': ' : ''}${s.text}`).join('\n');
 }
 
 /* ---------- Lista de inicio ---------- */
@@ -185,17 +185,27 @@ const elapsed = () => ((R.paused ? R.pausedAt : Date.now()) - R.start - R.paused
 
 async function startRecording() {
   const s = getSettings();
-  if (!SR) { toast('Este navegador no tiene reconocimiento de voz. Abre la app en Google Chrome.', 6000); return; }
+  const hq = s.mode === 'hq';
+  if (hq && !s.aai) { toast('Para el modo alta calidad agrega tu clave de AssemblyAI en Ajustes.', 6000); return; }
+  if (!hq && !SR) { toast('Este navegador no tiene reconocimiento de voz. Abre la app en Google Chrome.', 6000); return; }
   if (s.consent) { const v = await ask('#dlg-consent'); if (v !== 'ok') return; }
-  Object.assign(R, { active: true, paused: false, start: Date.now(), pausedAt: 0, pausedTotal: 0, segments: [], interim: '', marks: [], chunks: [], recogError: '', tpl: $('#tpl').value });
+  Object.assign(R, { active: true, paused: false, start: Date.now(), pausedAt: 0, pausedTotal: 0, segments: [], interim: '', marks: [], chunks: [], recogError: '', tpl: $('#tpl').value, hq, media: null, stream: null });
   $('#rec-tpl').textContent = TPL_NAMES[R.tpl];
-  $('#live').innerHTML = '<span class="interim">Empieza a hablar…</span>';
+  $('#live').innerHTML = hq ? '<p>Grabando en <strong>alta calidad</strong>. La transcripción, con cada persona separada, se hace al terminar.</p><div class="meter"><div id="meter-bar"></div></div><p class="interim">Deja el teléfono cerca de quienes hablan.</p>' : '<span class="interim">Empieza a hablar…</span>';
   $('#marks').innerHTML = '';
-  $('#rec-sub').textContent = 'Escuchando · ' + $('#set-lang').selectedOptions[0]?.textContent;
+  $('#rec-sub').textContent = (hq ? 'Alta calidad · ' : 'Escuchando · ') + ($('#set-lang').selectedOptions[0]?.textContent || '');
   setPausedUI(false);
   show('v-rec');
 
-  if (s.audio && navigator.mediaDevices?.getUserMedia && window.MediaRecorder) {
+  if (hq) {
+    try {
+      R.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: true } });
+      R.media = new MediaRecorder(R.stream);
+      R.media.ondataavailable = (e) => { if (e.data && e.data.size) R.chunks.push(e.data); };
+      R.media.start(5000);
+      startMeter(R.stream);
+    } catch (e) { R.active = false; history.back(); toast('No se pudo usar el micrófono. Revisa el permiso en Chrome.', 6000); return; }
+  } else if (s.audio && navigator.mediaDevices?.getUserMedia && window.MediaRecorder) {
     try {
       R.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
       R.media = new MediaRecorder(R.stream);
@@ -203,7 +213,7 @@ async function startRecording() {
       R.media.start(5000);
     } catch (e) { R.media = null; toast('No se pudo guardar el audio; solo se guardará el texto.'); }
   }
-  startRecognition(s.lang);
+  if (!hq) startRecognition(s.lang);
   try { R.wake = await navigator.wakeLock?.request('screen'); } catch {}
   R.timer = setInterval(() => { $('#rec-time').textContent = fmtTime(elapsed()); }, 500);
 }
@@ -234,6 +244,23 @@ function renderLive() {
   const last = R.segments.slice(-30).map((s) => esc(s.text)).join(' ');
   $('#live').innerHTML = (last || '') + (R.interim ? ' <span class="interim">' + esc(R.interim) + '</span>' : '') || '<span class="interim">Empieza a hablar…</span>';
   $('#live').scrollTop = 1e9;
+}
+function startMeter(stream) {
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const an = ctx.createAnalyser(); an.fftSize = 512;
+    ctx.createMediaStreamSource(stream).connect(an);
+    const buf = new Uint8Array(an.fftSize);
+    R.audioCtx = ctx;
+    const tick = () => {
+      if (!R.active) { ctx.close().catch(() => {}); return; }
+      an.getByteTimeDomainData(buf);
+      let peak = 0; for (const v of buf) peak = Math.max(peak, Math.abs(v - 128));
+      const bar = document.getElementById('meter-bar'); if (bar) bar.style.width = Math.min(100, Math.round(peak / 128 * 180)) + '%';
+      requestAnimationFrame(tick);
+    };
+    tick();
+  } catch {}
 }
 function setPausedUI(p) { $('#rec-dot').classList.toggle('paused', p); $('#rec-status').textContent = p ? 'En pausa' : 'Grabando'; $('#rec-pause').textContent = p ? 'Seguir' : 'Pausa'; }
 function togglePause() {
@@ -266,7 +293,50 @@ async function stopRecording(save = true) {
   const rec = { id: 'r' + Date.now(), created: R.start, title: TPL_NAMES[R.tpl] + ' ' + fmtDate(R.start), tpl: R.tpl, duration, lang: getSettings().lang, segments: R.segments, marks: R.marks, audio: audioBlob, analysis: null, translations: {}, chat: [], done: {} };
   await DB.put(rec);
   show('v-home', false); history.replaceState(null, '');
+  if (R.hq) {
+    if (!audioBlob) { toast('No se grabó audio. Revisa el permiso del micrófono.', 7000); renderList(); return; }
+    await runHQ(rec); return;
+  }
   if (!rec.segments.length) { toast('No se captó texto. Revisa el micrófono o desactiva “Guardar también el audio”.', 7000); renderList(); return; }
+  await runAnalysis(rec);
+}
+
+/* ---------- Transcripción de alta calidad (AssemblyAI) ---------- */
+async function aai(path, opts = {}) {
+  const key = getSettings().aai;
+  if (!key) throw new Error('Falta tu clave de AssemblyAI. Agrégala en Ajustes.');
+  let r;
+  try { r = await fetch('https://api.assemblyai.com' + path, { ...opts, headers: { authorization: key, ...(opts.headers || {}) } }); }
+  catch { throw new Error('Sin conexión con AssemblyAI. Revisa tu internet.'); }
+  let d = {}; try { d = await r.json(); } catch {}
+  if (r.status === 401) throw new Error('La clave de AssemblyAI no es válida. Revísala en Ajustes.');
+  if (!r.ok) throw new Error('Error de AssemblyAI (' + r.status + '): ' + (d.error || ''));
+  return d;
+}
+async function transcribeHQ(rec) {
+  busy(true, 'Subiendo el audio…');
+  const up = await aai('/v2/upload', { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: rec.audio });
+  busy(true, 'Transcribiendo y separando voces…');
+  const lang = (rec.lang || getSettings().lang || 'es').slice(0, 2);
+  let t = await aai('/v2/transcript', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ audio_url: up.upload_url, speaker_labels: true, language_code: lang }) });
+  const t0 = Date.now();
+  while (t.status !== 'completed' && t.status !== 'error') {
+    if (Date.now() - t0 > 30 * 60 * 1000) throw new Error('La transcripción tardó demasiado. Intenta de nuevo más tarde.');
+    await new Promise((res) => setTimeout(res, 3000));
+    t = await aai('/v2/transcript/' + t.id);
+    busy(true, 'Transcribiendo y separando voces… ' + fmtTime((Date.now() - t0) / 1000));
+  }
+  if (t.status === 'error') throw new Error('AssemblyAI no pudo transcribir: ' + (t.error || 'error desconocido'));
+  const utt = t.utterances || [];
+  const segs = utt.length ? utt.map((u) => ({ t: u.start / 1000, text: u.text, speaker: u.speaker })) : (t.text ? [{ t: 0, text: t.text }] : []);
+  if (rec.segments?.length && !rec.engine) rec.liveSegments = rec.segments;
+  rec.segments = segs; rec.engine = 'assemblyai'; rec.analysis = null; rec.translations = {};
+  await DB.put(rec);
+  if (!segs.length) throw new Error('No se detectó voz en el audio.');
+}
+async function runHQ(rec) {
+  try { await transcribeHQ(rec); }
+  catch (e) { busy(false); toast(e.message, 8000); openDetail(rec.id); return; }
   await runAnalysis(rec);
 }
 
@@ -303,7 +373,7 @@ function needAnalysis() {
 function renderTab() {
   const body = $('#det-body'), A = cur.analysis;
   if (curTab === 'texto') {
-    const segs = cur.importedText ? `<div class="seg">${esc(cur.importedText)}</div>` : (cur.segments || []).map((s) => `<div class="seg"><span class="ts">${fmtTime(s.t)}</span>${esc(s.text)}</div>`).join('') || '<p class="fine">Sin texto.</p>';
+    const segs = cur.importedText ? `<div class="seg">${esc(cur.importedText)}</div>` : (cur.segments || []).map((s) => `<div class="seg">${s.speaker ? `<span class="spk spk-${esc(s.speaker)}">Persona ${esc(s.speaker)}</span>` : ''}<span class="ts">${fmtTime(s.t)}</span>${esc(s.text)}</div>`).join('') || '<p class="fine">Sin texto.</p>';
     body.innerHTML = `<div class="card"><h2>Transcripción</h2>${segs}</div>`;
   } else if (!A) {
     body.innerHTML = needAnalysis();
@@ -387,6 +457,7 @@ function bind() {
     const v = await ask('#dlg-menu');
     if (v === 'rename') { const t = prompt('Nuevo título', cur.title); if (t) { cur.title = t.trim(); cur.titleEdited = true; await DB.put(cur); $('#det-title').textContent = cur.title; } }
     if (v === 'reanalyze') runAnalysis(cur);
+    if (v === 'hq') { if (!cur.audio) toast('Esta grabación no tiene audio guardado.'); else if (!getSettings().aai) toast('Agrega tu clave de AssemblyAI en Ajustes.'); else runHQ(cur); }
     if (v === 'audio') { if (cur.audio) download(cur.audio, safeName(cur.title) + (cur.audio.type.includes('mp4') ? '.m4a' : '.webm')); else toast('Esta grabación no tiene audio guardado.'); }
     if (v === 'delete' && confirm('¿Borrar esta grabación? No se puede deshacer.')) { await DB.del(cur.id); history.back(); }
   };
@@ -408,8 +479,8 @@ function bind() {
   $('#set-wipe').onclick = async () => { if (confirm('¿Borrar TODAS las grabaciones de este teléfono?')) { await DB.clear(); toast('Grabaciones borradas'); } };
 }
 function setMsg(t, ok) { const m = $('#set-msg'); m.textContent = t; m.className = 'msg ' + (ok === true ? 'ok' : ok === false ? 'err' : ''); }
-function loadSettingsForm() { const s = getSettings(); $('#set-key').value = s.key; $('#set-model').value = s.model; $('#set-lang').value = s.lang; $('#set-audio').checked = s.audio; $('#set-consent').checked = s.consent; setMsg(''); }
-function readSettingsForm() { return { key: $('#set-key').value.trim(), model: $('#set-model').value, lang: $('#set-lang').value, audio: $('#set-audio').checked, consent: $('#set-consent').checked }; }
+function loadSettingsForm() { const s = getSettings(); $('#set-mode').value = s.mode; $('#set-aai').value = s.aai; $('#set-key').value = s.key; $('#set-model').value = s.model; $('#set-lang').value = s.lang; $('#set-audio').checked = s.audio; $('#set-consent').checked = s.consent; setMsg(''); }
+function readSettingsForm() { return { mode: $('#set-mode').value, aai: $('#set-aai').value.trim(), key: $('#set-key').value.trim(), model: $('#set-model').value, lang: $('#set-lang').value, audio: $('#set-audio').checked, consent: $('#set-consent').checked }; }
 
 /* ---------- Inicio ---------- */
 (async function init() {

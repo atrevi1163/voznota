@@ -118,6 +118,17 @@
         <input id="set-key" type="password" autocomplete="off" placeholder="sk-ant-…">
         <small>Se guarda solo en este teléfono. Obtenla en console.anthropic.com → Settings → API Keys.</small>
       </label>
+      <label>Modo de transcripción
+        <select id="set-mode">
+          <option value="live">En vivo con Chrome (gratis; mejor para dictar)</option>
+          <option value="hq">Alta calidad con AssemblyAI (juntas, TV, varias personas)</option>
+        </select>
+        <small>Alta calidad graba el audio y lo transcribe al terminar, separando a cada persona. Cuesta unos centavos de dólar por hora.</small>
+      </label>
+      <label>Clave de API de AssemblyAI (para alta calidad)
+        <input id="set-aai" type="password" autocomplete="off" placeholder="Pega aquí tu clave de AssemblyAI">
+        <small>Créala en assemblyai.com → Dashboard → API Keys. Se guarda solo en este teléfono.</small>
+      </label>
       <label>Modelo de IA
         <select id="set-model">
           <option value="claude-haiku-5-5">Claude Haiku 5.5 (rápido y económico)</option>
@@ -144,7 +155,7 @@
       </div>
       <p id="set-msg" class="msg"></p>
       <hr>
-      <p class="fine">VozNota · versión de prueba 0.1.2 · uso personal. Las grabaciones se guardan solo en este teléfono. La voz se convierte en texto con el reconocimiento de voz de Chrome y el análisis lo hace Claude con tu clave.</p>
+      <p class="fine">VozNota · versión de prueba 0.2 · uso personal. Las grabaciones se guardan solo en este teléfono. La voz se convierte en texto con el reconocimiento de voz de Chrome o, en alta calidad, con AssemblyAI; el análisis lo hace Claude con tu clave.</p>
       <button class="btn-danger" id="set-wipe">Borrar todas las grabaciones</button>
     </div>
   </section>
@@ -181,6 +192,7 @@
       <h2>Opciones</h2>
       <button value="rename" class="btn-sec wide">Cambiar título</button>
       <button value="reanalyze" class="btn-sec wide">Volver a analizar</button>
+      <button value="hq" class="btn-sec wide">Transcribir en alta calidad</button>
       <button value="audio" class="btn-sec wide">Descargar audio</button>
       <button value="delete" class="btn-danger wide">Borrar grabación</button>
       <button value="cancel" class="btn-sec wide">Cerrar</button>
