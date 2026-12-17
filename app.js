@@ -1,4 +1,4 @@
-/* VozNota · versión de prueba 0.2 (uso personal)
+/* VozNota · versión de prueba 0.2.1 (uso personal)
    Graba con el micrófono, transcribe con el reconocimiento de voz de Chrome
    y analiza el texto con Claude usando la clave del usuario. */
 'use strict';
@@ -218,17 +218,28 @@ async function startRecording() {
   R.timer = setInterval(() => { $('#rec-time').textContent = fmtTime(elapsed()); }, 500);
 }
 
+const IS_ANDROID = /Android/i.test(navigator.userAgent);
+/* En Android el reconocedor se detiene en cada pausa. Guardamos la frase completa (confirmada + pendiente)
+   al terminar cada tramo, para no perder palabras, y lo reiniciamos de inmediato. */
+function commitSession() {
+  const t = ((R.sessFinal || '') + ' ' + (R.interim || '')).replace(/\s+/g, ' ').trim();
+  if (t) R.segments.push({ t: R.sessStart ?? elapsed(), text: t });
+  R.sessFinal = ''; R.interim = ''; R.sessStart = null;
+}
 function startRecognition(lang) {
   const rg = new SR();
-  rg.lang = lang; rg.continuous = true; rg.interimResults = true; rg.maxAlternatives = 1;
+  rg.lang = lang; rg.continuous = !IS_ANDROID; rg.interimResults = true; rg.maxAlternatives = 1;
+  R.sessFinal = ''; R.interim = ''; R.sessStart = null;
   rg.onresult = (ev) => {
-    let interim = '';
-    for (let i = ev.resultIndex; i < ev.results.length; i++) {
+    let fin = '', interim = '';
+    for (let i = 0; i < ev.results.length; i++) {
       const res = ev.results[i];
-      if (res.isFinal) { const t = res[0].transcript.trim(); if (t) R.segments.push({ t: elapsed(), text: t }); }
-      else interim += res[0].transcript;
+      if (res.isFinal) fin += ' ' + res[0].transcript; else interim += ' ' + res[0].transcript;
     }
-    R.interim = interim; renderLive();
+    if (R.sessStart == null) R.sessStart = elapsed();
+    R.sessFinal = fin.trim(); R.interim = interim.trim();
+    if (!IS_ANDROID && R.sessFinal.length > 600 && !R.interim) { commitSession(); try { rg.abort(); } catch {} }
+    renderLive();
   };
   rg.onerror = (ev) => {
     R.recogError = ev.error;
@@ -236,13 +247,19 @@ function startRecognition(lang) {
     else if (ev.error === 'audio-capture') toast('El micrófono está ocupado. En Ajustes desactiva “Guardar también el audio”.', 7000);
     else if (ev.error === 'network') toast('El reconocimiento de voz necesita internet.', 5000);
   };
-  rg.onend = () => { if (R.active && !R.paused && !['not-allowed', 'service-not-allowed'].includes(R.recogError)) { setTimeout(() => { if (R.active && !R.paused) { try { rg.start(); } catch {} } }, 250); } };
+  rg.onend = () => {
+    commitSession(); renderLive();
+    if (R.active && !R.paused && !['not-allowed', 'service-not-allowed'].includes(R.recogError)) {
+      R.recogError = '';
+      setTimeout(() => { if (R.active && !R.paused) { try { rg.start(); } catch {} } }, 30);
+    }
+  };
   R.recog = rg;
   try { rg.start(); } catch {}
 }
 function renderLive() {
-  const last = R.segments.slice(-30).map((s) => esc(s.text)).join(' ');
-  $('#live').innerHTML = (last || '') + (R.interim ? ' <span class="interim">' + esc(R.interim) + '</span>' : '') || '<span class="interim">Empieza a hablar…</span>';
+  const last = R.segments.slice(-30).map((s) => esc(s.text)).join(' ') + (R.sessFinal ? ' ' + esc(R.sessFinal) : '');
+  $('#live').innerHTML = (last.trim() || '') + (R.interim ? ' <span class="interim">' + esc(R.interim) + '</span>' : '') || '<span class="interim">Empieza a hablar…</span>';
   $('#live').scrollTop = 1e9;
 }
 function startMeter(stream) {
@@ -267,7 +284,8 @@ function togglePause() {
   if (!R.active) return;
   if (!R.paused) {
     R.paused = true; R.pausedAt = Date.now();
-    try { R.recog?.stop(); } catch {} try { R.media?.pause(); } catch {}
+    try { R.recog?.stop(); } catch {}
+    commitSession(); try { R.media?.pause(); } catch {}
   } else {
     R.pausedTotal += Date.now() - R.pausedAt; R.paused = false;
     try { R.media?.resume(); } catch {} try { R.recog?.start(); } catch {}
@@ -280,8 +298,9 @@ async function stopRecording(save = true) {
   if (!R.active) return;
   const duration = elapsed();
   R.active = false; clearInterval(R.timer);
-  try { R.recog?.stop(); } catch {}
-  if (R.interim.trim()) R.segments.push({ t: duration, text: R.interim.trim() });
+  const rgStop = R.recog; R.recog = null;
+  if (rgStop) { rgStop.onend = null; rgStop.onresult = null; try { rgStop.abort(); } catch {} }
+  commitSession();
   let audioBlob = null;
   if (R.media && R.media.state !== 'inactive') {
     await new Promise((res) => { R.media.onstop = res; try { R.media.stop(); } catch { res(); } });
@@ -461,15 +480,20 @@ function bind() {
     if (v === 'audio') { if (cur.audio) download(cur.audio, safeName(cur.title) + (cur.audio.type.includes('mp4') ? '.m4a' : '.webm')); else toast('Esta grabación no tiene audio guardado.'); }
     if (v === 'delete' && confirm('¿Borrar esta grabación? No se puede deshacer.')) { await DB.del(cur.id); history.back(); }
   };
-  $('#btn-import').onclick = async () => {
-    $('#imp-text').value = ''; $('#imp-title').value = '';
+  $('#btn-import').onclick = () => openImport();
+}
+async function openImport(prefill = {}) {
+  {
+    $('#imp-text').value = prefill.text || ''; $('#imp-title').value = prefill.title || '';
     const v = await ask('#dlg-import');
     const text = $('#imp-text').value.trim();
     if (v !== 'ok' || !text) return;
     const words = text.split(/\s+/).length;
     const rec = { id: 'r' + Date.now(), created: Date.now(), title: $('#imp-title').value.trim() || 'Texto importado', titleEdited: !!$('#imp-title').value.trim(), tpl: $('#tpl').value, duration: Math.round(words / 2.3), importedText: text, segments: [], marks: [], audio: null, analysis: null, translations: {}, chat: [], done: {} };
     await DB.put(rec); await runAnalysis(rec);
-  };
+  }
+}
+function bindSettings() {
   $('#set-save').onclick = () => { saveSettings(readSettingsForm()); setMsg('Guardado.', true); renderList(); };
   $('#set-test').onclick = async () => {
     saveSettings(readSettingsForm()); setMsg('Probando…');
@@ -482,12 +506,27 @@ function setMsg(t, ok) { const m = $('#set-msg'); m.textContent = t; m.className
 function loadSettingsForm() { const s = getSettings(); $('#set-mode').value = s.mode; $('#set-aai').value = s.aai; $('#set-key').value = s.key; $('#set-model').value = s.model; $('#set-lang').value = s.lang; $('#set-audio').checked = s.audio; $('#set-consent').checked = s.consent; setMsg(''); }
 function readSettingsForm() { return { mode: $('#set-mode').value, aai: $('#set-aai').value.trim(), key: $('#set-key').value.trim(), model: $('#set-model').value, lang: $('#set-lang').value, audio: $('#set-audio').checked, consent: $('#set-consent').checked }; }
 
+/* ---------- Recibir texto compartido desde otras apps (Grabadora de Google, WhatsApp, etc.) ---------- */
+async function checkShared() {
+  const q = new URLSearchParams(location.search);
+  let data = null;
+  if (q.has('shared')) {
+    try { const c = await caches.open('vn-share'); const r = await c.match('./__shared'); if (r) { data = await r.json(); await c.delete('./__shared'); } } catch {}
+  } else if (q.has('text') || q.has('title')) {
+    data = { title: q.get('title') || '', text: [q.get('text'), q.get('url')].filter(Boolean).join('\n') };
+  }
+  if (q.toString()) history.replaceState(null, '', location.pathname);
+  if (data && (data.text || '').trim()) { toast('Texto recibido. Revísalo y toca Analizar.'); openImport({ title: data.title || 'Transcripción compartida', text: data.text }); }
+  else if (q.has('shared')) toast('No llegó texto. Comparte la transcripción como texto (no como audio).', 6000);
+}
+
 /* ---------- Inicio ---------- */
 (async function init() {
   await DB.open();
   loadSettingsForm();
-  bind();
+  bind(); bindSettings();
   renderList();
-  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('sw.js').catch(() => {});
+  checkShared();
   navigator.storage?.persist?.();
 })();

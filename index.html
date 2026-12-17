@@ -121,7 +121,7 @@
       <label>Modo de transcripción
         <select id="set-mode">
           <option value="live">En vivo con Chrome (gratis; mejor para dictar)</option>
-          <option value="hq">Alta calidad con AssemblyAI (juntas, TV, varias personas)</option>
+          <option value="hq">Alta calidad con AssemblyAI (opcional, requiere cuenta)</option>
         </select>
         <small>Alta calidad graba el audio y lo transcribe al terminar, separando a cada persona. Cuesta unos centavos de dólar por hora.</small>
       </label>
@@ -155,7 +155,7 @@
       </div>
       <p id="set-msg" class="msg"></p>
       <hr>
-      <p class="fine">VozNota · versión de prueba 0.2 · uso personal. Las grabaciones se guardan solo en este teléfono. La voz se convierte en texto con el reconocimiento de voz de Chrome o, en alta calidad, con AssemblyAI; el análisis lo hace Claude con tu clave.</p>
+      <p class="fine">VozNota · versión de prueba 0.2.1 · uso personal. Las grabaciones se guardan solo en este teléfono. La voz se convierte en texto con el reconocimiento de voz de Chrome o, en alta calidad, con AssemblyAI; el análisis lo hace Claude con tu clave.</p>
       <button class="btn-danger" id="set-wipe">Borrar todas las grabaciones</button>
     </div>
   </section>
@@ -164,7 +164,7 @@
   <dialog id="dlg-import">
     <form method="dialog" class="dlg">
       <h2>Importar texto</h2>
-      <p class="fine">Pega una transcripción (de Grabadora de Google, WhatsApp, Zoom, etc.) para analizarla.</p>
+      <p class="fine">Pega una transcripción (de la Grabadora de Google, Transcripción instantánea, Zoom, etc.). También puedes enviarla desde esas apps con <strong>Compartir → VozNota</strong>.</p>
       <input id="imp-title" placeholder="Título (opcional)">
       <textarea id="imp-text" rows="9" placeholder="Pega aquí el texto…"></textarea>
       <div class="actions">
