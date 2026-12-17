@@ -1,4 +1,4 @@
-/* VozNota · versión de prueba 0.1.1 (uso personal)
+/* VozNota · versión de prueba 0.1.2 (uso personal)
    Graba con el micrófono, transcribe con el reconocimiento de voz de Chrome
    y analiza el texto con Claude usando la clave del usuario. */
 'use strict';
@@ -50,7 +50,7 @@ window.addEventListener('popstate', () => {
 function ask(dlg) { return new Promise((res) => { const d = $(dlg); d.returnValue = ''; d.showModal(); d.addEventListener('close', () => res(d.returnValue), { once: true }); }); }
 
 /* ---------- Claude ---------- */
-async function callClaude(system, user, maxTokens = 4000) {
+async function claudeRequest(payload) {
   const s = getSettings();
   if (!s.key) throw new Error('Falta tu clave de Anthropic. Agrégala en Ajustes.');
   let r;
@@ -63,7 +63,7 @@ async function callClaude(system, user, maxTokens = 4000) {
         'anthropic-version': '2023-06-01',
         'anthropic-dangerous-direct-browser-access': 'true',
       },
-      body: JSON.stringify({ model: s.model, max_tokens: maxTokens, system, messages: [{ role: 'user', content: user }] }),
+      body: JSON.stringify({ model: s.model, ...payload }),
     });
   } catch (e) { throw new Error('Sin conexión con Anthropic. Revisa tu internet.'); }
   let data = {};
@@ -74,25 +74,64 @@ async function callClaude(system, user, maxTokens = 4000) {
     if (r.status === 404) throw new Error('El modelo no está disponible para tu cuenta. Prueba con otro en Ajustes.');
     if (r.status === 429) throw new Error('Demasiadas solicitudes seguidas. Espera un minuto y vuelve a intentar.');
     if (/credit|balance|billing/i.test(m)) throw new Error('Tu cuenta de Anthropic no tiene crédito. Recárgala en console.anthropic.com.');
+    if (/too long|context|prompt is too long/i.test(m)) throw new Error('El texto es demasiado largo para analizarlo de una vez. Prueba con una parte.');
     throw new Error('Error de Anthropic (' + r.status + '): ' + m);
   }
+  return data;
+}
+async function callClaude(system, user, maxTokens = 4000) {
+  const data = await claudeRequest({ max_tokens: maxTokens, system, messages: [{ role: 'user', content: user }] });
   return (data.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('');
+}
+/* Pide la respuesta como herramienta: la API entrega un objeto ya armado, sin errores de formato. */
+async function callClaudeJSON(system, user, name, schema, maxTokens = 8000) {
+  const data = await claudeRequest({
+    max_tokens: maxTokens, system,
+    tools: [{ name, description: 'Guarda el resultado estructurado.', input_schema: schema }],
+    tool_choice: { type: 'tool', name },
+    messages: [{ role: 'user', content: user }],
+  });
+  const block = (data.content || []).find((b) => b.type === 'tool_use');
+  if (data.stop_reason === 'max_tokens') throw new Error('El resultado fue demasiado largo y se cortó. Prueba con un texto más corto o con el modelo Sonnet.');
+  if (!block || !block.input) {
+    const txt = (data.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('');
+    return parseJSON(txt);
+  }
+  return block.input;
 }
 function parseJSON(text) {
   const a = text.indexOf('{'), b = text.lastIndexOf('}');
   if (a < 0 || b < a) throw new Error('La IA no devolvió el formato esperado. Intenta de nuevo.');
-  return JSON.parse(text.slice(a, b + 1));
+  try { return JSON.parse(text.slice(a, b + 1)); }
+  catch { throw new Error('La respuesta de la IA llegó con un formato dañado. Toca ⋯ → Volver a analizar.'); }
 }
+const STR = { type: 'string' }, LIST = { type: 'array', items: { type: 'string' } };
+const ANALYSIS_SCHEMA = {
+  type: 'object',
+  properties: {
+    titulo: STR, idioma: STR, resumen: STR, ideas_clave: LIST, acuerdos: LIST,
+    pendientes: { type: 'array', items: { type: 'object', properties: { tarea: STR, responsable: STR, fecha: STR }, required: ['tarea'] } },
+    preguntas_abiertas: LIST,
+    participantes: { type: 'array', items: { type: 'object', properties: { nombre: STR, nota: STR }, required: ['nombre'] } },
+    mapa: { type: 'object', properties: { tema: STR, ramas: { type: 'array', items: { type: 'object', properties: { nombre: STR, ideas: LIST }, required: ['nombre', 'ideas'] } } }, required: ['tema', 'ramas'] },
+  },
+  required: ['titulo', 'resumen', 'ideas_clave', 'acuerdos', 'pendientes', 'preguntas_abiertas', 'participantes', 'mapa'],
+};
+const TRANSLATION_SCHEMA = {
+  type: 'object',
+  properties: { titulo: STR, resumen: STR, etiqueta_pendientes: STR, pendientes: LIST },
+  required: ['titulo', 'resumen', 'etiqueta_pendientes', 'pendientes'],
+};
 
 const TPL_HINT = {
   junta: 'Es una junta de trabajo: prioriza acuerdos, pendientes con responsable y fecha, y decisiones.',
   clase: 'Es una clase o curso: prioriza conceptos clave, definiciones y preguntas de repaso (ponlas en preguntas_abiertas).',
-  entrevista: 'Es una entrevista: prioriza las declaraciones importantes y citas textuales relevantes (ponlas en ideas_clave entre comillas).',
+  entrevista: 'Es una entrevista: prioriza las declaraciones importantes y citas textuales relevantes (ponlas en ideas_clave entre comillas angulares « »).',
   llamada: 'Es una llamada: prioriza qué se pidió, qué se prometió y los siguientes pasos.',
   ideas: 'Son ideas dictadas por una sola persona: ordénalas por tema, quita repeticiones y propone siguientes pasos.',
 };
 const ANALYSIS_SYSTEM = `Eres el asistente de análisis de VozNota. Recibes la transcripción automática de una conversación (puede tener errores de reconocimiento de voz, sin puntuación y sin marcar quién habla).
-Responde SOLO con un objeto JSON válido, sin texto antes ni después, con esta forma:
+Entrega el resultado con la herramienta guardar_analisis, con esta estructura:
 {"titulo": "título corto de 3 a 7 palabras",
  "idioma": "idioma principal detectado",
  "resumen": "resumen de 3 a 6 oraciones",
@@ -102,7 +141,7 @@ Responde SOLO con un objeto JSON válido, sin texto antes ni después, con esta 
  "preguntas_abiertas": ["..."],
  "participantes": [{"nombre": "nombre o 'Persona 1'", "nota": "qué papel tuvo, deducido del contexto"}],
  "mapa": {"tema": "tema central", "ramas": [{"nombre": "subtema", "ideas": ["idea corta"]}]}}
-Reglas: escribe en español. No inventes datos que no estén en la transcripción; si algo no se menciona, deja la lista vacía. Los participantes se deducen solo del contexto (nombres mencionados, saludos), indica cuando sea una suposición. El mapa debe tener de 3 a 6 ramas con 1 a 4 ideas cada una. Corrige mentalmente los errores obvios del reconocimiento de voz.`;
+Reglas: escribe en español. Sé conciso: máximo 12 ideas clave, 15 pendientes y 10 preguntas, aunque el texto sea largo. No inventes datos que no estén en la transcripción; si algo no se menciona, deja la lista vacía. Los participantes se deducen solo del contexto (nombres mencionados, saludos), indica cuando sea una suposición. El mapa debe tener de 3 a 6 ramas con 1 a 4 ideas cada una. Corrige mentalmente los errores obvios del reconocimiento de voz.`;
 
 async function analyze(rec) {
   const text = transcriptText(rec);
@@ -111,8 +150,7 @@ async function analyze(rec) {
     ? 'No se captó texto. En Ajustes desactiva “Guardar también el audio” y vuelve a intentar.'
     : 'Solo se captaron ' + words + ' palabra(s). Revisa la pestaña Texto; si falta casi todo, en Ajustes desactiva “Guardar también el audio”.');
   const user = `Plantilla: ${TPL_NAMES[rec.tpl] || 'Junta'}. ${TPL_HINT[rec.tpl] || ''}\nDuración: ${fmtTime(rec.duration || 0)}.\nMarcadores puestos por el usuario: ${(rec.marks || []).map((m) => fmtTime(m)).join(', ') || 'ninguno'}.\n\nTRANSCRIPCIÓN:\n${text}`;
-  const out = await callClaude(ANALYSIS_SYSTEM, user, 4000);
-  rec.analysis = parseJSON(out);
+  rec.analysis = await callClaudeJSON(ANALYSIS_SYSTEM, user, 'guardar_analisis', ANALYSIS_SCHEMA, 8000);
   if (!rec.titleEdited && rec.analysis.titulo) rec.title = rec.analysis.titulo;
   rec.analyzedAt = Date.now();
   await DB.put(rec);
@@ -302,9 +340,9 @@ async function translate(lang) {
   busy(true, 'Traduciendo a ' + name + '…');
   try {
     const A = cur.analysis;
-    const out = await callClaude(`Traduce al idioma indicado. Responde SOLO con JSON válido: {"titulo": "...", "resumen": "...", "etiqueta_pendientes": "la palabra 'Pendientes' traducida", "pendientes": ["tarea — responsable — fecha"]}. Conserva los nombres propios.`,
-      `Idioma destino: ${name}\nTítulo: ${cur.title}\nResumen: ${A.resumen}\nPendientes: ${(A.pendientes || []).map((t) => [t.tarea, t.responsable, t.fecha].filter(Boolean).join(' — ')).join(' | ')}`, 2000);
-    cur.translations = cur.translations || {}; cur.translations[lang] = parseJSON(out); await DB.put(cur);
+    const out = await callClaudeJSON(`Traduce al idioma indicado el título, el resumen y cada pendiente (formato: tarea — responsable — fecha). En etiqueta_pendientes pon la palabra 'Pendientes' traducida. Conserva los nombres propios. Entrega el resultado con la herramienta guardar_traduccion.`,
+      `Idioma destino: ${name}\nTítulo: ${cur.title}\nResumen: ${A.resumen}\nPendientes: ${(A.pendientes || []).map((t) => [t.tarea, t.responsable, t.fecha].filter(Boolean).join(' — ')).join(' | ')}`, 'guardar_traduccion', TRANSLATION_SCHEMA, 3000);
+    cur.translations = cur.translations || {}; cur.translations[lang] = out; await DB.put(cur);
   } catch (e) { toast(e.message, 6000); }
   finally { busy(false); renderTab(); }
 }
