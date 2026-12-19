@@ -155,8 +155,9 @@
       </div>
       <p id="set-msg" class="msg"></p>
       <hr>
-      <p class="fine">VozNota · versión de prueba 0.2.1 · uso personal. Las grabaciones se guardan solo en este teléfono. La voz se convierte en texto con el reconocimiento de voz de Chrome o, en alta calidad, con AssemblyAI; el análisis lo hace Claude con tu clave.</p>
+      <p class="fine">VozNota · versión de prueba 0.2.2 · uso personal. Las grabaciones se guardan solo en este teléfono. La voz se convierte en texto con el reconocimiento de voz de Chrome o, en alta calidad, con AssemblyAI; el análisis lo hace Claude con tu clave.</p>
       <button class="btn-danger" id="set-wipe">Borrar todas las grabaciones</button>
+      <button class="btn-sec" id="set-repair">Reparar la app</button>
     </div>
   </section>
 
@@ -202,6 +203,39 @@
   <div id="toast" class="toast hidden"></div>
   <div id="busy" class="busy hidden"><div class="spinner"></div><p id="busy-msg">Analizando con IA…</p></div>
 </div>
+<!-- Rescate: si algo falla al abrir, muestra el error y ofrece reparar (funciona aunque app.js no cargue) -->
+<div id="rescue" class="rescue hidden">
+  <h2>VozNota tuvo un problema al abrir</h2>
+  <p id="rescue-msg" class="fine"></p>
+  <button class="btn-pri" id="rescue-retry">Reintentar</button>
+  <button class="btn-danger" id="rescue-fix">Reparar la app</button>
+  <p class="fine">Reparar borra las grabaciones guardadas en este teléfono y la versión guardada de la app. Tu clave de Anthropic y tus ajustes se conservan.</p>
+</div>
+<script>
+(function () {
+  var shown = false;
+  window.vnRescue = function (msg) {
+    var box = document.getElementById('rescue'); if (!box) return;
+    var m = document.getElementById('rescue-msg');
+    m.textContent = (shown ? m.textContent + ' · ' : '') + (msg || 'Error desconocido');
+    shown = true; box.classList.remove('hidden');
+  };
+  window.vnRepair = function () {
+    var steps = [];
+    try { steps.push(new Promise(function (res) { var r = indexedDB.deleteDatabase('voznota'); r.onsuccess = r.onerror = r.onblocked = function () { res(); }; setTimeout(res, 3000); })); } catch (e) {}
+    try { if (window.caches) steps.push(caches.keys().then(function (ks) { return Promise.all(ks.map(function (k) { return caches.delete(k); })); })); } catch (e) {}
+    try { if (navigator.serviceWorker) steps.push(navigator.serviceWorker.getRegistrations().then(function (rs) { return Promise.all(rs.map(function (r) { return r.unregister(); })); })); } catch (e) {}
+    Promise.all(steps.map(function (p) { return p.catch(function () {}); })).then(function () { location.replace(location.pathname + '?v=' + Date.now()); });
+  };
+  window.addEventListener('error', function (e) { if (!window.vnReady) vnRescue(e.message || 'No se pudo cargar un archivo de la app'); }, true);
+  window.addEventListener('unhandledrejection', function (e) { if (!window.vnReady) vnRescue((e.reason && e.reason.message) || String(e.reason)); });
+  document.getElementById('rescue-retry').onclick = function () { location.reload(); };
+  document.getElementById('rescue-fix').onclick = function () { if (confirm('¿Reparar VozNota? Se borran las grabaciones de este teléfono; la clave y los ajustes se conservan.')) vnRepair(); };
+  if (/[?&]reparar/.test(location.search)) vnRescue('Modo reparación abierto desde el enlace.');
+  // Si en 8 segundos la app no terminó de abrir, avisa.
+  setTimeout(function () { if (!window.vnReady) vnRescue('La app tardó demasiado en abrir.'); }, 8000);
+})();
+</script>
 <script src="app.js"></script>
 </body>
 </html>

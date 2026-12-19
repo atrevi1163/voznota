@@ -1,4 +1,4 @@
-/* VozNota · versión de prueba 0.2.1 (uso personal)
+/* VozNota · versión de prueba 0.2.2 (uso personal)
    Graba con el micrófono, transcribe con el reconocimiento de voz de Chrome
    y analiza el texto con Claude usando la clave del usuario. */
 'use strict';
@@ -23,7 +23,9 @@ const DB = {
       const r = indexedDB.open('voznota', 1);
       r.onupgradeneeded = () => r.result.createObjectStore('recs', { keyPath: 'id' });
       r.onsuccess = () => { this.db = r.result; res(); };
-      r.onerror = () => rej(r.error);
+      r.onerror = () => rej(r.error || new Error('No se pudo abrir la base de datos'));
+      r.onblocked = () => rej(new Error('La base de datos está bloqueada por otra pestaña de VozNota. Ciérrala y reintenta.'));
+      setTimeout(() => rej(new Error('La base de datos no respondió.')), 6000);
     });
   },
   tx(mode) { return this.db.transaction('recs', mode).objectStore('recs'); },
@@ -166,14 +168,16 @@ async function renderList() {
   const s = getSettings();
   $('#key-warning').classList.toggle('hidden', !!s.key);
   const q = $('#q').value.trim().toLowerCase();
-  let recs = await DB.all();
-  if (q) recs = recs.filter((r) => (r.title + ' ' + transcriptText(r) + ' ' + JSON.stringify(r.analysis || {})).toLowerCase().includes(q));
+  let recs = [];
+  try { recs = (await DB.all()).filter((r) => r && r.id); }
+  catch (e) { toast('No se pudieron leer las grabaciones: ' + e.message, 6000); }
+  if (q) recs = recs.filter((r) => (String(r.title || '') + ' ' + transcriptText(r) + ' ' + JSON.stringify(r.analysis || {})).toLowerCase().includes(q));
   const list = $('#list');
-  list.innerHTML = recs.map((r) => {
+  list.innerHTML = recs.map((r) => { try {
     const tag = (TPL_NAMES[r.tpl] || 'J').slice(0, 2).toUpperCase();
     const st = r.analysis ? '<span class="st">Listo</span>' : '<span class="st pend">Sin analizar</span>';
     return `<button class="item" data-id="${esc(r.id)}"><span class="badge">${esc(tag)}</span><span class="info"><span class="t">${esc(r.title)}</span><span class="m">${esc(fmtDate(r.created))} · ${esc(fmtTime(r.duration || 0))} · ${esc(TPL_NAMES[r.tpl] || '')}</span></span>${st}</button>`;
-  }).join('');
+  } catch (e) { return ''; } }).join('');
   $('#empty').classList.toggle('hidden', recs.length > 0 || !!q);
   list.querySelectorAll('.item').forEach((b) => b.addEventListener('click', () => openDetail(b.dataset.id)));
 }
@@ -522,11 +526,16 @@ async function checkShared() {
 
 /* ---------- Inicio ---------- */
 (async function init() {
-  await DB.open();
-  loadSettingsForm();
-  bind(); bindSettings();
-  renderList();
+  const step = (name, fn) => { try { return fn(); } catch (e) { console.error(name, e); window.vnRescue?.(name + ': ' + e.message); } };
+  let dbOk = true;
+  try { await DB.open(); } catch (e) { dbOk = false; window.vnRescue?.(e.message); }
+  step('Ajustes', loadSettingsForm);
+  step('Botones', bind);
+  step('Ajustes (botones)', bindSettings);
+  const rep = $('#set-repair'); if (rep) rep.onclick = () => { if (confirm('¿Reparar VozNota? Se borran las grabaciones de este teléfono; la clave y los ajustes se conservan.')) window.vnRepair?.(); };
+  if (dbOk) { try { await renderList(); } catch (e) { window.vnRescue?.('Lista de grabaciones: ' + e.message); } }
+  window.vnReady = true;
   if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('sw.js').catch(() => {});
-  checkShared();
-  navigator.storage?.persist?.();
+  if (dbOk) checkShared().catch(() => {});
+  try { navigator.storage?.persist?.(); } catch {}
 })();

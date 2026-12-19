@@ -121,3 +121,8 @@ dialog::backdrop{background:rgba(0,0,0,.45)}
 .live p{margin:0 0 8px}
 .spk{display:inline-block;font-size:11.5px;font-weight:700;padding:2px 8px;border-radius:999px;margin-right:6px;background:#E3E7FB;color:#2A3AA8}
 .spk-B{background:#FCF0E5;color:#9A4A0B}.spk-C{background:#E6F4EC;color:#1C6B47}.spk-D{background:#F6EAF7;color:#7D2A87}.spk-E{background:#FDF0F0;color:#9B1C1C}
+
+.rescue{position:fixed;inset:0;z-index:999;background:#fff;padding:32px 22px;display:flex;flex-direction:column;gap:14px;overflow:auto}
+.rescue.hidden{display:none}
+.rescue h2{margin:0;font-size:20px;color:#B3261E}
+.rescue button{flex:none}
