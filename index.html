@@ -68,6 +68,7 @@
     <div class="timer" id="rec-time">00:00</div>
     <div class="sub" id="rec-sub">Escuchando en español…</div>
     <div class="live" id="live" aria-live="polite"></div>
+    <p class="rec-hint hidden" id="rec-hint"></p>
     <div class="marks" id="marks"></div>
     <div class="rec-controls">
       <button class="ctl" id="rec-mark">Marcar</button>
@@ -147,7 +148,9 @@
         </select>
       </label>
       <label class="row"><input type="checkbox" id="set-audio" checked> Guardar también el audio</label>
-      <small>Algunos teléfonos no permiten guardar el audio y transcribir al mismo tiempo. Si el texto sale vacío, desactiva esta opción.</small>
+      <small>En Android, Chrome no deja guardar el audio y transcribir al mismo tiempo: en modo en vivo se guarda solo el texto. Para tener audio y texto, graba con la Grabadora del teléfono y compártela a VozNota.</small>
+      <button class="btn-sec" id="set-mictest">Probar micrófono</button>
+      <p id="mic-msg" class="msg"></p>
       <label class="row"><input type="checkbox" id="set-consent" checked> Recordarme pedir consentimiento antes de grabar</label>
       <div class="actions">
         <button class="btn-sec" id="set-test">Probar conexión</button>
@@ -155,7 +158,7 @@
       </div>
       <p id="set-msg" class="msg"></p>
       <hr>
-      <p class="fine">VozNota · versión de prueba 0.2.2 · uso personal. Las grabaciones se guardan solo en este teléfono. La voz se convierte en texto con el reconocimiento de voz de Chrome o, en alta calidad, con AssemblyAI; el análisis lo hace Claude con tu clave.</p>
+      <p class="fine">VozNota · versión de prueba 0.2.3 · uso personal. Las grabaciones se guardan solo en este teléfono. La voz se convierte en texto con el reconocimiento de voz de Chrome o, en alta calidad, con AssemblyAI; el análisis lo hace Claude con tu clave.</p>
       <button class="btn-danger" id="set-wipe">Borrar todas las grabaciones</button>
       <button class="btn-sec" id="set-repair">Reparar la app</button>
     </div>

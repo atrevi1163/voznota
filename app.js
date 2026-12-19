@@ -1,4 +1,4 @@
-/* VozNota · versión de prueba 0.2.2 (uso personal)
+/* VozNota · versión de prueba 0.2.3 (uso personal)
    Graba con el micrófono, transcribe con el reconocimiento de voz de Chrome
    y analiza el texto con Claude usando la clave del usuario. */
 'use strict';
@@ -209,6 +209,11 @@ async function startRecording() {
       R.media.start(5000);
       startMeter(R.stream);
     } catch (e) { R.active = false; history.back(); toast('No se pudo usar el micrófono. Revisa el permiso en Chrome.', 6000); return; }
+  } else if (IS_ANDROID) {
+    // En Android el reconocedor de voz necesita el micrófono para él solo: pedimos el permiso y lo soltamos.
+    try { const st = await navigator.mediaDevices.getUserMedia({ audio: true }); st.getTracks().forEach((t) => t.stop()); }
+    catch (e) { R.active = false; history.back(); toast('Chrome no tiene permiso del micrófono. Toca el candado junto a la dirección → Permisos → Micrófono → Permitir.', 9000); return; }
+    await new Promise((r) => setTimeout(r, 250));
   } else if (s.audio && navigator.mediaDevices?.getUserMedia && window.MediaRecorder) {
     try {
       R.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
@@ -217,12 +222,27 @@ async function startRecording() {
       R.media.start(5000);
     } catch (e) { R.media = null; toast('No se pudo guardar el audio; solo se guardará el texto.'); }
   }
-  if (!hq) startRecognition(s.lang);
+  hint('');
+  R.heard = false;
+  if (!hq) {
+    startRecognition(s.lang);
+    setTimeout(() => { if (R.active && !R.paused && !R.heard) hint(R.recogError ? recogMsg(R.recogError) : 'No está llegando voz al reconocedor. Habla cerca del teléfono. Si sigue igual, ve a Ajustes → Probar micrófono.'); }, 12000);
+  }
   try { R.wake = await navigator.wakeLock?.request('screen'); } catch {}
   R.timer = setInterval(() => { $('#rec-time').textContent = fmtTime(elapsed()); }, 500);
 }
 
 const IS_ANDROID = /Android/i.test(navigator.userAgent);
+function hint(t) { const h = $('#rec-hint'); if (!h) return; h.textContent = t; h.classList.toggle('hidden', !t); }
+function recogMsg(err) {
+  return ({
+    'not-allowed': 'Chrome no tiene permiso del micrófono. Toca el candado junto a la dirección → Permisos → Micrófono → Permitir.',
+    'service-not-allowed': 'El reconocimiento de voz está desactivado. Revisa que la app Google esté instalada y actualizada, y que Chrome tenga permiso del micrófono.',
+    'audio-capture': 'Otra app está usando el micrófono (llamada, grabadora, asistente). Ciérrala y vuelve a intentar.',
+    'network': 'El reconocimiento de voz necesita internet. Revisa tu conexión.',
+    'language-not-supported': 'El idioma elegido no está disponible en el reconocimiento de voz de este teléfono.',
+  })[err] || ('El reconocimiento de voz falló (' + err + ').');
+}
 /* En Android el reconocedor se detiene en cada pausa. Guardamos la frase completa (confirmada + pendiente)
    al terminar cada tramo, para no perder palabras, y lo reiniciamos de inmediato. */
 function commitSession() {
@@ -241,15 +261,14 @@ function startRecognition(lang) {
       if (res.isFinal) fin += ' ' + res[0].transcript; else interim += ' ' + res[0].transcript;
     }
     if (R.sessStart == null) R.sessStart = elapsed();
+    if (!R.heard) { R.heard = true; hint(''); }
     R.sessFinal = fin.trim(); R.interim = interim.trim();
     if (!IS_ANDROID && R.sessFinal.length > 600 && !R.interim) { commitSession(); try { rg.abort(); } catch {} }
     renderLive();
   };
   rg.onerror = (ev) => {
     R.recogError = ev.error;
-    if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') toast('Permite el uso del micrófono para transcribir.', 6000);
-    else if (ev.error === 'audio-capture') toast('El micrófono está ocupado. En Ajustes desactiva “Guardar también el audio”.', 7000);
-    else if (ev.error === 'network') toast('El reconocimiento de voz necesita internet.', 5000);
+    if (ev.error !== 'no-speech' && ev.error !== 'aborted') hint(recogMsg(ev.error));
   };
   rg.onend = () => {
     commitSession(); renderLive();
@@ -504,7 +523,32 @@ function bindSettings() {
     try { const a = await callClaude('Responde exactamente: OK', 'Prueba', 10); setMsg('Conexión correcta con ' + getSettings().model + ' (' + a.trim() + ').', true); }
     catch (e) { setMsg(e.message, false); }
   };
+  $('#set-mictest').onclick = micTest;
   $('#set-wipe').onclick = async () => { if (confirm('¿Borrar TODAS las grabaciones de este teléfono?')) { await DB.clear(); toast('Grabaciones borradas'); } };
+}
+/* Prueba de micrófono: 1) el micrófono capta sonido, 2) el reconocimiento de voz convierte a texto. */
+async function micTest() {
+  const m = $('#mic-msg'); const say = (t, ok) => { m.textContent = t; m.className = 'msg ' + (ok === true ? 'ok' : ok === false ? 'err' : ''); };
+  let peak = 0;
+  try {
+    say('Paso 1 de 2: habla durante 4 segundos…');
+    const st = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const ctx = new (window.AudioContext || window.webkitAudioContext)(); await ctx.resume();
+    const an = ctx.createAnalyser(); an.fftSize = 512; ctx.createMediaStreamSource(st).connect(an);
+    const buf = new Uint8Array(512); const end = Date.now() + 4000;
+    await new Promise((res) => { const tick = () => { an.getByteTimeDomainData(buf); for (const v of buf) peak = Math.max(peak, Math.abs(v - 128)); if (Date.now() < end) setTimeout(tick, 50); else res(); }; tick(); });
+    st.getTracks().forEach((t) => t.stop()); ctx.close().catch(() => {});
+  } catch (e) { say('El micrófono no se pudo abrir (' + e.name + '). Toca el candado junto a la dirección → Permisos → Micrófono → Permitir. Si usas el ícono instalado: Ajustes del teléfono → Apps → Chrome → Permisos → Micrófono.', false); return; }
+  if (peak < 4) { say('El micrófono abre pero no capta sonido. Revisa que no esté bloqueado: Ajustes del teléfono → Seguridad y privacidad → Acceso al micrófono (activado). Quita fundas o audífonos Bluetooth.', false); return; }
+  if (!SR) { say('El micrófono funciona (nivel ' + peak + '), pero este navegador no tiene reconocimiento de voz. Abre la app en Google Chrome.', false); return; }
+  say('Micrófono bien (nivel ' + peak + '). Paso 2 de 2: di una frase, por ejemplo “hola, esto es una prueba”…');
+  const rg = new SR(); rg.lang = $('#set-lang').value; rg.interimResults = true; rg.continuous = false;
+  let heard = '', err = '';
+  rg.onresult = (ev) => { heard = Array.from(ev.results).map((r) => r[0].transcript).join(' '); say('Escuché: “' + heard + '”…'); };
+  rg.onerror = (ev) => { err = ev.error; };
+  await new Promise((res) => { rg.onend = res; try { rg.start(); } catch (e) { err = 'start'; res(); } setTimeout(() => { try { rg.stop(); } catch {} }, 8000); });
+  if (heard.trim()) say('Todo funciona. Escuché: “' + heard.trim() + '”. Ya puedes grabar.', true);
+  else say(err && err !== 'no-speech' ? recogMsg(err) : 'El micrófono funciona, pero el reconocimiento de voz no devolvió texto. Abre la app Google → tu foto → Configuración → Voz, y revisa que esté descargado “Español (México)”. Actualiza Chrome y la app Google.', false);
 }
 function setMsg(t, ok) { const m = $('#set-msg'); m.textContent = t; m.className = 'msg ' + (ok === true ? 'ok' : ok === false ? 'err' : ''); }
 function loadSettingsForm() { const s = getSettings(); $('#set-mode').value = s.mode; $('#set-aai').value = s.aai; $('#set-key').value = s.key; $('#set-model').value = s.model; $('#set-lang').value = s.lang; $('#set-audio').checked = s.audio; $('#set-consent').checked = s.consent; setMsg(''); }

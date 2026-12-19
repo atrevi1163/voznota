@@ -126,3 +126,6 @@ dialog::backdrop{background:rgba(0,0,0,.45)}
 .rescue.hidden{display:none}
 .rescue h2{margin:0;font-size:20px;color:#B3261E}
 .rescue button{flex:none}
+.rec-hint{margin:6px 18px 0;padding:10px 12px;border-radius:12px;background:#4a2a12;color:#FFD9B3;font-size:13.5px;line-height:1.45}
+.rec-hint.hidden{display:none}
+#set-mictest{flex:none;margin-top:8px}
